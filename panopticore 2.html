@@ -1,0 +1,1018 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<title>PANOPTICORE // SIGINT</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap');
+
+  :root {
+    --green: #00ff6e;
+    --green-dim: #00a846;
+    --green-ghost: rgba(0,255,110,0.08);
+    --green-mid: rgba(0,255,110,0.45);
+    --amber: #ffb428;
+    --cyan: #28dcff;
+    --red: #ff3232;
+    --black: #000500;
+    --panel-bg: rgba(0,8,3,0.82);
+    --scanline: rgba(0,45,20,0.55);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--black);
+    overflow: hidden;
+    font-family: 'Share Tech Mono', monospace;
+    color: var(--green);
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none; user-select: none;
+  }
+
+  #app {
+    position: fixed; inset: 0;
+    display: flex; flex-direction: column;
+  }
+
+  /* ── CAMERA LAYER ── */
+  #camLayer {
+    position: absolute; inset: 0;
+    background: #000;
+    overflow: hidden;
+  }
+  #video {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1); /* mirror */
+  }
+  #canvas {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+  }
+
+  /* ── SCANLINES ── */
+  #scanlines {
+    position: absolute; inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 5px,
+      var(--scanline) 5px,
+      var(--scanline) 6px
+    );
+    z-index: 5;
+  }
+
+  /* ── CRT VIGNETTE ── */
+  #vignette {
+    position: absolute; inset: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse at center,
+      transparent 55%,
+      rgba(0,0,0,0.72) 100%
+    );
+    z-index: 6;
+  }
+
+  /* ── HUD OVERLAY ── */
+  #hud {
+    position: absolute; inset: 0;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  /* corner brackets */
+  .corner {
+    position: absolute;
+    width: 44px; height: 44px;
+    border-color: var(--green);
+    border-style: solid;
+    opacity: 0.85;
+  }
+  .corner.tl { top: 14px; left: 14px; border-width: 2px 0 0 2px; }
+  .corner.tr { top: 14px; right: 14px; border-width: 2px 2px 0 0; }
+  .corner.bl { bottom: 14px; left: 14px; border-width: 0 0 2px 2px; }
+  .corner.br { bottom: 14px; right: 14px; border-width: 0 2px 2px 0; }
+
+  /* top status bar */
+  #statusBar {
+    position: absolute; top: 0; left: 0; right: 0;
+    height: 52px;
+    background: linear-gradient(to bottom, rgba(0,8,3,0.95), rgba(0,8,3,0.0));
+    display: flex; align-items: flex-start;
+    padding: 10px 16px 0;
+    gap: 12px;
+    z-index: 15;
+    pointer-events: none;
+  }
+  .title-block { flex: 1; }
+  .title-main {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 11px; font-weight: 900;
+    letter-spacing: 0.18em;
+    color: var(--green);
+    text-shadow: 0 0 10px var(--green);
+    line-height: 1;
+  }
+  .title-sub {
+    font-size: 9px; letter-spacing: 0.12em;
+    color: var(--green-dim);
+    margin-top: 3px;
+  }
+  #fpsBadge {
+    font-size: 10px; letter-spacing: 0.1em;
+    color: var(--amber);
+    text-align: right;
+    line-height: 1;
+    margin-top: 2px;
+  }
+
+  /* reticle (drawn in canvas, but center marker in DOM for reference) */
+
+  /* lock status */
+  #lockStatus {
+    position: absolute;
+    bottom: 130px; left: 50%;
+    transform: translateX(-50%);
+    text-align: center;
+    font-size: 10px; letter-spacing: 0.14em;
+    color: var(--cyan);
+    text-shadow: 0 0 8px var(--cyan);
+    white-space: nowrap;
+    z-index: 15;
+    pointer-events: none;
+    transition: color 0.3s;
+  }
+
+  /* motion count HUD */
+  #motionHUD {
+    position: absolute;
+    left: 16px;
+    bottom: 130px;
+    font-size: 9px;
+    color: var(--green-dim);
+    line-height: 1.7;
+    z-index: 15;
+    pointer-events: none;
+  }
+
+  /* zoom indicator */
+  #zoomHUD {
+    position: absolute;
+    right: 16px;
+    bottom: 130px;
+    font-size: 9px;
+    color: var(--green-dim);
+    text-align: right;
+    line-height: 1.7;
+    z-index: 15;
+    pointer-events: none;
+  }
+
+  /* ── CONTROL STRIP ── */
+  #controls {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    height: 120px;
+    background: linear-gradient(to top, rgba(0,5,2,0.97) 70%, transparent);
+    padding: 10px 12px 28px;
+    display: flex; flex-direction: column; gap: 8px;
+    z-index: 20;
+    pointer-events: all;
+  }
+
+  .ctrl-row {
+    display: flex; gap: 8px;
+    justify-content: center;
+  }
+
+  .btn {
+    flex: 1;
+    max-width: 110px;
+    height: 38px;
+    background: rgba(0,255,110,0.07);
+    border: 1px solid var(--green-dim);
+    border-radius: 3px;
+    color: var(--green);
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 9.5px;
+    letter-spacing: 0.12em;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    text-align: center;
+    transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+    -webkit-tap-highlight-color: transparent;
+    line-height: 1.2;
+    padding: 0 4px;
+  }
+  .btn:active, .btn.active {
+    background: rgba(0,255,110,0.18);
+    border-color: var(--green);
+    box-shadow: 0 0 10px rgba(0,255,110,0.3);
+  }
+  .btn.engaged {
+    background: rgba(0,255,110,0.14);
+    border-color: var(--green);
+    color: var(--green);
+  }
+  .btn.danger {
+    border-color: var(--red);
+    color: var(--red);
+  }
+  .btn.danger:active {
+    background: rgba(255,50,50,0.18);
+    box-shadow: 0 0 10px rgba(255,50,50,0.3);
+  }
+  .btn.amber-btn {
+    border-color: var(--amber);
+    color: var(--amber);
+  }
+  .btn.amber-btn:active {
+    background: rgba(255,180,40,0.18);
+    box-shadow: 0 0 10px rgba(255,180,40,0.25);
+  }
+
+  /* threshold slider */
+  .slider-row {
+    display: flex; align-items: center; gap: 8px;
+    padding: 0 4px;
+  }
+  .slider-label {
+    font-size: 8px; letter-spacing: 0.1em;
+    color: var(--green-dim);
+    white-space: nowrap;
+    min-width: 58px;
+  }
+  input[type=range] {
+    flex: 1;
+    -webkit-appearance: none;
+    height: 2px;
+    background: var(--green-dim);
+    border-radius: 1px;
+    outline: none;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 18px; height: 18px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 6px var(--green);
+    cursor: pointer;
+  }
+  .slider-val {
+    font-size: 9px; color: var(--green);
+    min-width: 22px; text-align: right;
+  }
+
+  /* startup overlay */
+  #startOverlay {
+    position: fixed; inset: 0;
+    background: rgba(0,5,2,0.97);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 20px;
+    z-index: 100;
+  }
+  .boot-title {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 22px; font-weight: 900;
+    letter-spacing: 0.22em;
+    color: var(--green);
+    text-shadow: 0 0 24px var(--green), 0 0 48px rgba(0,255,110,0.3);
+    text-align: center;
+  }
+  .boot-sub {
+    font-size: 11px; letter-spacing: 0.18em;
+    color: var(--green-dim);
+    text-align: center;
+  }
+  .boot-lines {
+    font-size: 9px; color: var(--green-dim);
+    line-height: 2; text-align: left;
+    letter-spacing: 0.08em;
+    width: 260px;
+  }
+  #startBtn {
+    background: transparent;
+    border: 1px solid var(--green);
+    color: var(--green);
+    font-family: 'Orbitron', sans-serif;
+    font-size: 11px; font-weight: 700;
+    letter-spacing: 0.22em;
+    padding: 14px 36px;
+    cursor: pointer;
+    box-shadow: 0 0 18px rgba(0,255,110,0.25);
+    border-radius: 2px;
+    margin-top: 8px;
+  }
+  #startBtn:active {
+    background: rgba(0,255,110,0.12);
+    box-shadow: 0 0 30px rgba(0,255,110,0.5);
+  }
+
+  /* blink animation */
+  @keyframes blink {
+    0%,100% { opacity: 1; }
+    50% { opacity: 0.2; }
+  }
+  .blink { animation: blink 1.1s infinite; }
+
+  /* pulse ring on reticle capture */
+  @keyframes pulseRing {
+    0% { opacity: 1; transform: translate(-50%,-50%) scale(0.8); }
+    100% { opacity: 0; transform: translate(-50%,-50%) scale(2.4); }
+  }
+  #pulseRing {
+    position: absolute; top: 50%; left: 50%;
+    width: 60px; height: 60px;
+    border: 1px solid var(--cyan);
+    border-radius: 50%;
+    pointer-events: none;
+    display: none;
+    z-index: 12;
+  }
+  #pulseRing.animate {
+    display: block;
+    animation: pulseRing 0.6s ease-out forwards;
+  }
+
+  /* tap-to-capture transparent overlay */
+  #tapZone {
+    position: absolute; inset: 0;
+    z-index: 8;
+    background: transparent;
+  }
+</style>
+</head>
+<body>
+<div id="startOverlay">
+  <div class="boot-title">PANOPTICORE</div>
+  <div class="boot-sub">SIGINT // MOTION ANALYSIS SYSTEM</div>
+  <div class="boot-lines" id="bootLines">
+    <span id="bl1">> INITIALIZING SENSOR ARRAY...</span><br>
+    <span id="bl2" style="opacity:0">> LOADING MOTION KERNEL...</span><br>
+    <span id="bl3" style="opacity:0">> CALIBRATING RETICLE...</span><br>
+    <span id="bl4" style="opacity:0">> RADAR ONLINE...</span><br>
+    <span id="bl5" style="opacity:0">> AWAITING CAMERA AUTHORIZATION</span>
+  </div>
+  <button id="startBtn">AUTHORIZE CAMERA</button>
+</div>
+
+<div id="app">
+  <div id="camLayer">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <div id="scanlines"></div>
+  <div id="vignette"></div>
+
+  <div id="hud">
+    <div class="corner tl"></div>
+    <div class="corner tr"></div>
+    <div class="corner bl"></div>
+    <div class="corner br"></div>
+
+    <div id="statusBar">
+      <div class="title-block">
+        <div class="title-main">PANOPTICORE</div>
+        <div class="title-sub">SIGINT // ADVANCED TARGET LOCK v2.6</div>
+      </div>
+      <div id="fpsBadge">-- FPS<br><span id="modeLabel" style="color:var(--green-dim)">NORMAL</span></div>
+    </div>
+
+    <div id="motionHUD">
+      PTS: <span id="ptCount">0</span><br>
+      THR: <span id="thrVal">12</span><br>
+      SIG: <span id="sigVal">0</span>
+    </div>
+
+    <div id="zoomHUD">
+      ZOOM: <span id="zoomVal">1.0x</span><br>
+      CONF: <span id="confVal">0.00</span><br>
+      CAM: <span id="camVal">REAR</span>
+    </div>
+
+    <div id="lockStatus" class="blink">RETICLE READY — TAP TO CAPTURE</div>
+    <div id="pulseRing"></div>
+  </div>
+
+  <div id="tapZone"></div>
+
+  <div id="controls">
+    <div class="ctrl-row">
+      <button class="btn amber-btn" id="btnCapture">CAPTURE<br>RETICLE</button>
+      <button class="btn danger" id="btnUnlock">UNLOCK<br>TARGET</button>
+      <button class="btn" id="btnRadar">RADAR<br>ON</button>
+      <button class="btn" id="btnMode">MODE<br>NORMAL</button>
+      <button class="btn" id="btnCam">FLIP<br>CAM</button>
+    </div>
+    <div class="slider-row">
+      <span class="slider-label">THRESH</span>
+      <input type="range" id="sliderThresh" min="2" max="40" value="12">
+      <span class="slider-val" id="slThreshVal">12</span>
+    </div>
+    <div class="slider-row">
+      <span class="slider-label">ZOOM</span>
+      <input type="range" id="sliderZoom" min="10" max="40" value="10">
+      <span class="slider-val" id="slZoomVal">1.0x</span>
+    </div>
+  </div>
+</div>
+
+<script>
+// ─── STATE ───────────────────────────────────────────────────
+const state = {
+  running: false,
+  facingMode: 'environment',
+  stream: null,
+  threshold: 12,
+  zoom: 1.0,
+  mode: 'NORMAL', // NORMAL | THERMAL | NIGHT
+  radarOn: true,
+  // motion
+  prevGray: null,
+  motionPoints: [],
+  motionHistory: [], // [{x,y,area,ts}]
+  motionDecay: 1.4,
+  maxPoints: 200,
+  minArea: 1,
+  // lock
+  locked: false,
+  lockTarget: null, // {x,y,area}
+  lockLastSeen: 0,
+  lockLostAfter: 2.5,
+  lockRadius: 80,
+  captureRadius: 90,
+  trackConf: 0,
+  // kalman
+  kx: 0, ky: 0, vx: 0, vy: 0, kReady: false,
+  // radar
+  radarAngle: 0,
+  radarBlips: [],
+  radarDecay: 2.6,
+  radarRadius: 54,
+  // fps
+  fpsClock: 0, fpsFrames: 0, fps: 0,
+  // capture flash
+  captureFlash: false,
+};
+
+// ─── DOM ─────────────────────────────────────────────────────
+const video    = document.getElementById('video');
+const canvas   = document.getElementById('canvas');
+const ctx      = canvas.getContext('2d');
+const tapZone  = document.getElementById('tapZone');
+
+const btnCapture = document.getElementById('btnCapture');
+const btnUnlock  = document.getElementById('btnUnlock');
+const btnRadar   = document.getElementById('btnRadar');
+const btnMode    = document.getElementById('btnMode');
+const btnCam     = document.getElementById('btnCam');
+
+const slThresh   = document.getElementById('sliderThresh');
+const slZoom     = document.getElementById('sliderZoom');
+const slThreshVal= document.getElementById('slThreshVal');
+const slZoomVal  = document.getElementById('slZoomVal');
+
+const lockStatus = document.getElementById('lockStatus');
+const fpsBadge   = document.getElementById('fpsBadge');
+const ptCount    = document.getElementById('ptCount');
+const thrVal     = document.getElementById('thrVal');
+const sigVal     = document.getElementById('sigVal');
+const zoomVal    = document.getElementById('zoomVal');
+const confVal    = document.getElementById('confVal');
+const camVal     = document.getElementById('camVal');
+const modeLabel  = document.getElementById('modeLabel');
+const pulseRing  = document.getElementById('pulseRing');
+
+// ─── BOOT ANIMATION ──────────────────────────────────────────
+function bootAnim() {
+  const lines = ['bl2','bl3','bl4','bl5'];
+  lines.forEach((id, i) => {
+    setTimeout(() => {
+      document.getElementById(id).style.opacity = '1';
+    }, 400 + i * 380);
+  });
+}
+bootAnim();
+
+document.getElementById('startBtn').addEventListener('click', startCamera);
+
+// ─── CAMERA ──────────────────────────────────────────────────
+async function startCamera() {
+  try {
+    if (state.stream) { state.stream.getTracks().forEach(t => t.stop()); }
+    const constraints = {
+      video: {
+        facingMode: state.facingMode,
+        width: { ideal: 1280 }, height: { ideal: 720 },
+        frameRate: { ideal: 30 }
+      },
+      audio: false
+    };
+    state.stream = await navigator.mediaDevices.getUserMedia(constraints);
+    video.srcObject = state.stream;
+    await video.play();
+    document.getElementById('startOverlay').style.display = 'none';
+    state.running = true;
+    state.prevGray = null;
+    resizeCanvas();
+    requestAnimationFrame(mainLoop);
+  } catch(e) {
+    alert('Camera access denied or unavailable:\n' + e.message);
+  }
+}
+
+function resizeCanvas() {
+  canvas.width  = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resizeCanvas);
+
+// ─── FLIP CAM ────────────────────────────────────────────────
+btnCam.addEventListener('click', () => {
+  state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
+  camVal.textContent = state.facingMode === 'environment' ? 'REAR' : 'FRONT';
+  state.prevGray = null;
+  state.motionHistory = [];
+  unlockTarget();
+  if (state.running) startCamera();
+});
+
+// ─── CONTROLS ────────────────────────────────────────────────
+slThresh.addEventListener('input', () => {
+  state.threshold = +slThresh.value;
+  slThreshVal.textContent = state.threshold;
+  thrVal.textContent = state.threshold;
+});
+
+slZoom.addEventListener('input', () => {
+  state.zoom = slZoom.value / 10;
+  slZoomVal.textContent = state.zoom.toFixed(1) + 'x';
+  zoomVal.textContent = state.zoom.toFixed(1) + 'x';
+});
+
+btnCapture.addEventListener('click', () => { doCapture(); });
+tapZone.addEventListener('click', () => { doCapture(); });
+
+btnUnlock.addEventListener('click', () => { unlockTarget(); });
+
+btnRadar.addEventListener('click', () => {
+  state.radarOn = !state.radarOn;
+  btnRadar.textContent = state.radarOn ? 'RADAR\nON' : 'RADAR\nOFF';
+  btnRadar.classList.toggle('engaged', state.radarOn);
+});
+
+const modes = ['NORMAL','THERMAL','NIGHT'];
+btnMode.addEventListener('click', () => {
+  const i = (modes.indexOf(state.mode) + 1) % modes.length;
+  state.mode = modes[i];
+  btnMode.innerHTML = 'MODE<br>' + state.mode;
+  modeLabel.textContent = state.mode;
+});
+
+// ─── CAPTURE ─────────────────────────────────────────────────
+function doCapture() {
+  if (!state.running) return;
+  // find best motion point near center
+  const cx = canvas.width / 2, cy = canvas.height / 2;
+  let best = null, bestDist = Infinity;
+  for (const p of state.motionPoints) {
+    const d = Math.hypot(p.x - cx, p.y - cy);
+    if (d < state.captureRadius && d < bestDist) {
+      bestDist = d; best = p;
+    }
+  }
+  if (best) {
+    state.locked = true;
+    state.lockTarget = { ...best };
+    state.lockLastSeen = Date.now();
+    state.trackConf = 0.6;
+    state.kx = best.x; state.ky = best.y;
+    state.vx = 0; state.vy = 0;
+    state.kReady = true;
+    setLockStatus('ADV LOCK ACQUIRED // X' + best.x + ' Y' + best.y, 'cyan');
+  } else {
+    setLockStatus('NO MOTION IN RETICLE — REPOSITION', 'amber');
+    setTimeout(() => {
+      if (!state.locked) setLockStatus('RETICLE READY — TAP TO CAPTURE', 'blink');
+    }, 1800);
+  }
+  // pulse ring
+  pulseRing.classList.remove('animate');
+  void pulseRing.offsetWidth;
+  pulseRing.classList.add('animate');
+  state.captureFlash = true;
+  setTimeout(() => { state.captureFlash = false; }, 120);
+}
+
+function unlockTarget() {
+  state.locked = false;
+  state.lockTarget = null;
+  state.kReady = false;
+  state.trackConf = 0;
+  setLockStatus('RETICLE READY — TAP TO CAPTURE', 'blink');
+  confVal.textContent = '0.00';
+}
+
+function setLockStatus(txt, style) {
+  lockStatus.textContent = txt;
+  lockStatus.className = '';
+  if (style === 'blink') lockStatus.className = 'blink';
+  lockStatus.style.color = style === 'amber' ? 'var(--amber)' : style === 'cyan' ? 'var(--cyan)' : 'var(--green)';
+  lockStatus.style.textShadow = style === 'amber'
+    ? '0 0 8px var(--amber)'
+    : style === 'cyan'
+    ? '0 0 8px var(--cyan)'
+    : '0 0 8px var(--green)';
+}
+
+// ─── GRAYSCALE (fast, typed array) ───────────────────────────
+function toGray(imgData) {
+  const d = imgData.data, len = d.length / 4;
+  const g = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    const o = i * 4;
+    g[i] = (d[o] * 77 + d[o+1] * 150 + d[o+2] * 29) >> 8;
+  }
+  return g;
+}
+
+// ─── MOTION DETECT ───────────────────────────────────────────
+function detectMotion(gray, w, h) {
+  const prev = state.prevGray;
+  if (!prev) { state.prevGray = gray; return []; }
+  const points = [];
+  const thr = state.threshold;
+  // sample every 4px for performance
+  const step = 4;
+  for (let y = step; y < h - step; y += step) {
+    for (let x = step; x < w - step; x += step) {
+      const i = y * w + x;
+      const diff = Math.abs(gray[i] - prev[i]);
+      if (diff > thr) {
+        points.push({ x, y, area: Math.round(diff / 8) });
+      }
+    }
+  }
+  state.prevGray = gray;
+  // cap
+  if (points.length > state.maxPoints) {
+    points.sort((a,b) => b.area - a.area);
+    points.length = state.maxPoints;
+  }
+  return points;
+}
+
+// ─── KALMAN (simple 1D per axis) ─────────────────────────────
+function kalmanUpdate(mx, my) {
+  const alpha = 0.28;
+  const prevVx = state.vx, prevVy = state.vy;
+  state.vx = state.vx * 0.7 + (mx - state.kx) * 0.3;
+  state.vy = state.vy * 0.7 + (my - state.ky) * 0.3;
+  state.kx = state.kx * (1 - alpha) + mx * alpha;
+  state.ky = state.ky * (1 - alpha) + my * alpha;
+}
+
+function kalmanPredict() {
+  return { x: state.kx + state.vx * 3, y: state.ky + state.vy * 3 };
+}
+
+// ─── LOCK TRACKING ───────────────────────────────────────────
+function updateLock(points) {
+  if (!state.locked || !state.lockTarget) return;
+  const now = Date.now() / 1000;
+  const px = state.kx, py = state.ky;
+
+  let bestScore = -Infinity, bestPt = null;
+  for (const p of points) {
+    const dp = Math.hypot(p.x - px, p.y - py);
+    const dl = Math.hypot(p.x - state.lockTarget.x, p.y - state.lockTarget.y);
+    const d = Math.min(dp, dl);
+    if (d <= state.lockRadius) {
+      const score = (state.lockRadius - d) * 2 + Math.min(40, p.area);
+      if (score > bestScore) { bestScore = score; bestPt = p; }
+    }
+  }
+
+  if (bestPt) {
+    kalmanUpdate(bestPt.x, bestPt.y);
+    state.lockTarget = { x: Math.round(state.kx), y: Math.round(state.ky), area: bestPt.area };
+    state.lockLastSeen = now;
+    state.trackConf = Math.min(1, state.trackConf * 0.85 + 0.22);
+    const src = 'MOTION';
+    setLockStatus(`ADV LOCK ${src} X${state.lockTarget.x} Y${state.lockTarget.y} CONF ${state.trackConf.toFixed(2)}`,'cyan');
+  } else {
+    const age = now - state.lockLastSeen;
+    state.trackConf = Math.max(0, state.trackConf * 0.94 - 0.015);
+    const pred = kalmanPredict();
+    state.lockTarget = { x: Math.round(pred.x), y: Math.round(pred.y), area: state.lockTarget.area };
+    setLockStatus(`TARGET MEMORY / AGE ${age.toFixed(1)}s CONF ${state.trackConf.toFixed(2)}`,'amber');
+    if (age > state.lockLostAfter && state.trackConf < 0.15) {
+      unlockTarget();
+      setLockStatus('TARGET LOST — RETICLE READY', 'blink');
+    }
+  }
+  confVal.textContent = state.trackConf.toFixed(2);
+}
+
+// ─── COLOUR PALETTES PER MODE ────────────────────────────────
+function overlayColor() {
+  if (state.mode === 'THERMAL') return { r: 255, g: 80, b: 0 };
+  if (state.mode === 'NIGHT')   return { r: 0,   g: 180, b: 80 };
+  return { r: 0, g: 255, b: 110 };
+}
+function hexCol(col, alpha) {
+  return `rgba(${col.r},${col.g},${col.b},${alpha ?? 1})`;
+}
+
+// ─── DRAW ─────────────────────────────────────────────────────
+function drawFrame(points) {
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const col = overlayColor();
+
+  // ── apply digital zoom by drawing video at scale ──
+  const vw = video.videoWidth || W, vh = video.videoHeight || H;
+  const scale = state.zoom;
+  const dw = W * scale, dh = H * scale;
+  const dx = (W - dw) / 2, dy = (H - dh) / 2;
+
+  ctx.save();
+  if (state.mode === 'NIGHT') {
+    ctx.filter = 'grayscale(1) brightness(1.4) contrast(1.2)';
+  } else if (state.mode === 'THERMAL') {
+    ctx.filter = 'saturate(0) contrast(1.3)';
+  }
+  // video is rendered by the <video> element; canvas just overlays
+  // But we can apply a colour tint for modes:
+  if (state.mode === 'THERMAL') {
+    ctx.fillStyle = 'rgba(60,0,0,0.35)';
+    ctx.fillRect(0,0,W,H);
+  }
+  ctx.restore();
+
+  const now = Date.now() / 1000;
+
+  // ── motion history decay dots ──
+  const freshHist = [];
+  for (const m of state.motionHistory) {
+    const age = now - m.ts;
+    if (age < state.motionDecay) {
+      freshHist.push(m);
+      const fade = Math.max(0.12, 1 - age / state.motionDecay);
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.area <= 3 ? 1.5 : 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = hexCol(col, fade * 0.6);
+      ctx.fill();
+    }
+  }
+  state.motionHistory.length = 0;
+  for (const m of freshHist) state.motionHistory.push(m);
+
+  // ── live motion points ──
+  for (const p of points) {
+    state.motionHistory.push({ x: p.x, y: p.y, area: p.area, ts: now });
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.area <= 3 ? 2 : 3, 0, Math.PI * 2);
+    ctx.fillStyle = hexCol(col, 0.9);
+    ctx.fill();
+    // radar add
+    if (state.radarOn) {
+      state.radarBlips.push({ nx: (p.x/W)*2-1, ny: (p.y/H)*2-1, area: p.area, ts: now });
+    }
+  }
+
+  // ── locked target box ──
+  if (state.locked && state.lockTarget) {
+    const t = state.lockTarget;
+    const lockCol = state.trackConf >= 0.35
+      ? { r: 40, g: 220, b: 255 } : { r: 255, g: 180, b: 40 };
+    const pad = 20;
+    const bx = t.x - pad, by = t.y - pad, bw = pad*2, bh = pad*2;
+
+    ctx.strokeStyle = hexCol(lockCol, 0.9);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(bx, by, bw, bh);
+
+    // crosshair on target
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(t.x - 20, t.y); ctx.lineTo(t.x - 6, t.y);
+    ctx.moveTo(t.x + 6, t.y);  ctx.lineTo(t.x + 20, t.y);
+    ctx.moveTo(t.x, t.y - 20); ctx.lineTo(t.x, t.y - 6);
+    ctx.moveTo(t.x, t.y + 6);  ctx.lineTo(t.x, t.y + 20);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(t.x, t.y, 14, 0, Math.PI * 2);
+    ctx.strokeStyle = hexCol(lockCol, 0.7);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // velocity vector
+    const pvx = t.x + state.vx * 6, pvy = t.y + state.vy * 6;
+    ctx.beginPath();
+    ctx.moveTo(t.x, t.y);
+    ctx.lineTo(pvx, pvy);
+    ctx.strokeStyle = 'rgba(255,180,40,0.7)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(pvx, pvy, 4, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,180,40,0.7)';
+    ctx.fill();
+
+    // label
+    ctx.font = '11px "Share Tech Mono"';
+    ctx.fillStyle = '#000';
+    ctx.fillText(`LOCK ${state.trackConf.toFixed(2)}`, t.x + 10, t.y - 14);
+    ctx.fillStyle = hexCol(lockCol, 1);
+    ctx.fillText(`LOCK ${state.trackConf.toFixed(2)}`, t.x + 9, t.y - 15);
+  }
+
+  // ── centre reticle ──
+  const cx = W / 2, cy = H / 2;
+  const retCol = state.captureFlash ? { r: 255, g: 220, b: 0 }
+               : state.locked ? { r: 40, g: 220, b: 255 } : col;
+  ctx.strokeStyle = hexCol(retCol, 0.9);
+  ctx.lineWidth = 1.5;
+
+  // crosshair lines (gap in middle)
+  ctx.beginPath();
+  ctx.moveTo(cx - 22, cy); ctx.lineTo(cx - 7, cy);
+  ctx.moveTo(cx + 7, cy);  ctx.lineTo(cx + 22, cy);
+  ctx.moveTo(cx, cy - 22); ctx.lineTo(cx, cy - 7);
+  ctx.moveTo(cx, cy + 7);  ctx.lineTo(cx, cy + 22);
+  ctx.stroke();
+
+  // inner circle
+  ctx.beginPath();
+  ctx.arc(cx, cy, 24, 0, Math.PI * 2);
+  ctx.strokeStyle = hexCol(retCol, 0.7);
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // capture radius ring
+  ctx.beginPath();
+  ctx.arc(cx, cy, state.captureRadius, 0, Math.PI * 2);
+  ctx.setLineDash([6, 8]);
+  ctx.strokeStyle = hexCol(retCol, 0.22);
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // ── radar ──
+  if (state.radarOn) drawRadar(W, H, col, now);
+
+  // ── FPS counter ──
+  state.fpsFrames++;
+  if (now - state.fpsClock >= 1) {
+    state.fps = state.fpsFrames / (now - state.fpsClock);
+    state.fpsFrames = 0;
+    state.fpsClock = now;
+    fpsBadge.innerHTML = Math.round(state.fps) + ' FPS<br><span style="color:var(--green-dim)">' + state.mode + '</span>';
+  }
+
+  // ── HUD stats ──
+  ptCount.textContent = points.length;
+  const sig = points.reduce((s,p) => Math.max(s,p.area), 0);
+  sigVal.textContent = sig;
+}
+
+// ─── RADAR ───────────────────────────────────────────────────
+function drawRadar(W, H, col, now) {
+  const r = state.radarRadius;
+  const margin = 18;
+  const rcx = W - r - margin;
+  const rcy = H - r - margin - 118; // above controls
+
+  // background
+  ctx.save();
+  ctx.globalAlpha = 0.82;
+  ctx.beginPath();
+  ctx.arc(rcx, rcy, r + 6, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,12,5,1)';
+  ctx.fill();
+  ctx.restore();
+
+  // grid rings
+  [1, 0.66, 0.33].forEach((f, i) => {
+    ctx.beginPath();
+    ctx.arc(rcx, rcy, r * f, 0, Math.PI * 2);
+    ctx.strokeStyle = hexCol(col, i === 0 ? 0.6 : 0.25);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  });
+
+  // crosshairs
+  ctx.strokeStyle = hexCol(col, 0.22);
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(rcx - r, rcy); ctx.lineTo(rcx + r, rcy);
+  ctx.moveTo(rcx, rcy - r); ctx.lineTo(rcx, rcy + r);
+  ctx.stroke();
+
+  // sweep line
+  state.radarAngle = (state.radarAngle + 3.5) % 360;
+  const ang = state.radarAngle * Math.PI / 180;
+  ctx.strokeStyle = hexCol(col, 0.9);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(rcx, rcy);
+  ctx.lineTo(rcx + Math.cos(ang) * r, rcy + Math.sin(ang) * r);
+  ctx.stroke();
+
+  // sweep trail (gradient wedge)
+  const trailSteps = 12;
+  for (let i = 0; i < trailSteps; i++) {
+    const ta = (state.radarAngle - i * 2.5) * Math.PI / 180;
+    ctx.beginPath();
+    ctx.moveTo(rcx, rcy);
+    ctx.lineTo(rcx + Math.cos(ta) * r, rcy + Math.sin(ta) * r);
+    ctx.strokeStyle = hexCol(col, 0.05 - i * 0.003);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  // blips
+  const freshBlips = [];
+  for (const b of state.radarBlips) {
+    const age = now - b.ts;
+    if (age < state.radarDecay) {
+      freshBlips.push(b);
+      const fade = Math.max(0.1, 1 - age / state.radarDecay);
+      const bx = rcx + b.nx * r * 0.92;
+      const by = rcy + b.ny * r * 0.92;
+      const dx = bx - rcx, dy = by - rcy;
+      if (dx*dx + dy*dy <= r*r) {
+        ctx.beginPath();
+        ctx.arc(bx, by, b.area <= 8 ? 1.5 : 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = hexCol(col, fade * 0.9);
+        ctx.fill();
+      }
+    }
+  }
+  state.radarBlips.length = 0;
+  for (const b of freshBlips) state.radarBlips.push(b);
+
+  // label
+  ctx.font = '8px "Share Tech Mono"';
+  ctx.fillStyle = hexCol(col, 0.7);
+  ctx.textAlign = 'center';
+  ctx.fillText('RADAR', rcx, rcy - r - 6);
+  ctx.fillText(`BLIPS ${freshBlips.length}`, rcx, rcy + r + 14);
+  ctx.textAlign = 'left';
+}
+
+// ─── OFF-SCREEN SAMPLE CANVAS ─────────────────────────────────
+const offscreen = document.createElement('canvas');
+const offCtx    = offscreen.getContext('2d', { willReadFrequently: true });
+const SAMPLE_W  = 320, SAMPLE_H = 180;
+offscreen.width = SAMPLE_W; offscreen.height = SAMPLE_H;
+
+// ─── MAIN LOOP ────────────────────────────────────────────────
+function mainLoop() {
+  if (!state.running) return;
+  requestAnimationFrame(mainLoop);
+
+  if (video.readyState < 2) return;
+
+  // sample video at low res for motion detect
+  offCtx.drawImage(video, 0, 0, SAMPLE_W, SAMPLE_H);
+  let imgData;
+  try { imgData = offCtx.getImageData(0, 0, SAMPLE_W, SAMPLE_H); } catch(e) { return; }
+
+  const gray = toGray(imgData);
+  let rawPoints = detectMotion(gray, SAMPLE_W, SAMPLE_H);
+
+  // scale points up to canvas size
+  const W = canvas.width, H = canvas.height;
+  const sx = W / SAMPLE_W, sy = H / SAMPLE_H;
+  const points = rawPoints.map(p => ({
+    x: Math.round(p.x * sx),
+    y: Math.round(p.y * sy),
+    area: p.area
+  }));
+  state.motionPoints = points;
+
+  updateLock(points);
+  drawFrame(points);
+}
+
+// initial canvas size
+resizeCanvas();
+</script>
+</body>
+</html>
